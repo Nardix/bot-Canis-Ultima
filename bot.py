@@ -9,6 +9,7 @@ import asyncio
 import networkx as nx
 import itertools
 from playwright.async_api import async_playwright
+import re
 
 load_dotenv()
 intents = discord.Intents.default()
@@ -396,17 +397,38 @@ async def replace_match(interaction: discord.Interaction, giocatore1: discord.Me
     async with memoria_lock:
         storico = carica_memoria()
 
-        if id1 in storico:
-            storico[id1].pop()
-        if id2 in storico:
-            storico[id2].pop()
-  
+        if id1 not in storico or id2 not in storico:
+            await interaction.response.send_message("⛔ Uno o entrambi i giocatori non sono presenti nello storico!", ephemeral=True)
+            return
+
+        player_1 = storico[id1].pop()
+        storico[player_1].pop()
+
+        player_2 = storico[id2].pop()
+        storico[player_2].pop()
+
         storico[id1].append(id2)
         storico[id2].append(id1)
 
+        storico[player_1].append(player_2)
+        storico[player_2].append(player_1)
+
         salva_memoria(storico)
 
-        await interaction.response.send_message(f"✅ **Match sostituiti con successo!**\n{giocatore1.mention} ora sfida {giocatore2.mention}")
+    p1_id = int(re.sub(r"\D", "", player_1))
+    p2_id = int(re.sub(r"\D", "", player_2))
+
+    player_1 = interaction.guild.get_member(p1_id)
+    player_2 = interaction.guild.get_member(p2_id)
+
+    menzione_p1 = player_1.mention if player_1 else f"<@{p1_id}>"
+    menzione_p2 = player_2.mention if player_2 else f"<@{p2_id}>"
+
+    await interaction.response.send_message(
+        f"✅ **Match sostituiti con successo!**\n"
+        f"{giocatore1.mention} ora sfida {giocatore2.mention}\n"
+        f"{menzione_p1} ora sfida {menzione_p2}"
+    )
 
 
 @bot.tree.command(name="campi", description="Crea i campi e il loro numero")
