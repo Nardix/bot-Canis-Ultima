@@ -6,7 +6,7 @@ import os
 import random
 import re
 from typing import Any
-
+import errno
 import discord
 import networkx as nx
 from discord import app_commands
@@ -74,11 +74,34 @@ def formatta_menzione(user_id: str) -> str:
 
 
 def salva_json_atomico(filepath: str, data: Any) -> None:
-    """Salva un JSON in modo atomico (write su .tmp + os.replace) in UTF-8."""
+    """
+    Salva un JSON in UTF-8 tentando prima la sostituzione atomica (.tmp + os.replace).
+    Se il file è montato singolarmente in Docker (EBUSY/EXDEV), esegue il fallback
+    in-place con flush + fsync.
+    """
+    contenuto = json.dumps(data, indent=4, ensure_ascii=False)
     tmp_path = f"{filepath}.tmp"
-    with open(tmp_path, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=4, ensure_ascii=False)
-    os.replace(tmp_path, filepath)
+
+    try:
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            f.write(contenuto)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_path, filepath)
+    except OSError as exc:
+        if exc.errno not in (errno.EBUSY, errno.EXDEV):
+            raise
+
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+
+        with open(filepath, "w", encoding="utf-8") as f:
+            f.write(contenuto)
+            f.flush()
+            os.fsync(f.fileno())
 
 
 def carica_memoria() -> dict[str, list[str]]:
