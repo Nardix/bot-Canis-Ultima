@@ -139,20 +139,22 @@ def salva_memoria(storico: dict[str, list[str]]) -> None:
 
 
 def carica_stato() -> dict[str, Any]:
-    """Carica lo stato delle news Warhammer Community."""
+    """Carica lo stato delle news Warhammer Community e le coppie fisse per thread."""
     if not os.path.exists(FILE_STATO):
-        return {"ultimo_link": ""}
+        return {"ultimo_link": "", "coppie_fisse": {}}
 
     try:
         with open(FILE_STATO, "r", encoding="utf-8") as f:
             data = json.load(f)
             if isinstance(data, dict):
                 data.setdefault("ultimo_link", "")
+                if not isinstance(data.get("coppie_fisse"), dict):
+                    data["coppie_fisse"] = {}
                 return data
     except (json.JSONDecodeError, OSError) as exc:
         logger.error("Errore lettura %s: %s", FILE_STATO, exc)
 
-    return {"ultimo_link": ""}
+    return {"ultimo_link": "", "coppie_fisse": {}}
 
 
 def salva_stato(stato: dict[str, Any]) -> None:
@@ -312,13 +314,25 @@ class GeneraCoppieView(discord.ui.View):
                 )
                 return
 
-            if not utenti_si:
+            thread_key = str(thread.id)
+            async with stato_lock:
+                stato = carica_stato()
+                coppie_fisse = [
+                    (c[0], c[1])
+                    for c in stato["coppie_fisse"].get(thread_key, [])
+                    if isinstance(c, list) and len(c) == 2
+                ]
+
+            giocatori_fissati = {uid for coppia in coppie_fisse for uid in coppia}
+            utenti_da_abbinare = [uid for uid in utenti_si if uid not in giocatori_fissati]
+
+            if not coppie_fisse and not utenti_da_abbinare:
                 await interaction.followup.send(
                     "Nessuno ha ancora votato 'Sì' al sondaggio.", ephemeral=True
                 )
                 return
 
-            if len(utenti_si) < 2:
+            if not coppie_fisse and len(utenti_da_abbinare) < 2:
                 await interaction.followup.send(
                     "❌ Servono almeno 2 partecipanti per generare i match!",
                     ephemeral=True,
@@ -327,10 +341,26 @@ class GeneraCoppieView(discord.ui.View):
 
             async with memoria_lock:
                 storico = carica_memoria()
-                coppie, giocatore_panchina = genera_abbinamenti(utenti_si, storico)
+
+                if len(utenti_da_abbinare) >= 2:
+                    coppie_generate, giocatore_panchina = genera_abbinamenti(
+                        utenti_da_abbinare, storico
+                    )
+                elif len(utenti_da_abbinare) == 1:
+                    coppie_generate, giocatore_panchina = [], utenti_da_abbinare[0]
+                else:
+                    coppie_generate, giocatore_panchina = [], None
 
                 righe_coppie: list[str] = []
-                for p1, p2 in coppie:
+
+                for p1, p2 in coppie_fisse:
+                    storico.setdefault(p1, []).append(p2)
+                    storico.setdefault(p2, []).append(p1)
+                    righe_coppie.append(
+                        f"📌 {formatta_menzione(p1)} **VS** {formatta_menzione(p2)} *(Fissa)*"
+                    )
+
+                for p1, p2 in coppie_generate:
                     storico.setdefault(p1, []).append(p2)
                     storico.setdefault(p2, []).append(p1)
                     righe_coppie.append(
@@ -345,7 +375,8 @@ class GeneraCoppieView(discord.ui.View):
 
                 salva_memoria(storico)
 
-            testo_campi = genera_testo_campi(len(coppie))
+            totale_coppie = len(coppie_fisse) + len(coppie_generate)
+            testo_campi = genera_testo_campi(totale_coppie)
             risposta = (
                 "**🏆 Le iscrizioni sono chiuse! Ecco le coppie: 🏆**\n\n"
                 + "\n".join(righe_coppie)
@@ -354,6 +385,13 @@ class GeneraCoppieView(discord.ui.View):
             )
 
             await interaction.followup.send(risposta)
+
+            if coppie_fisse:
+                async with stato_lock:
+                    stato = carica_stato()
+                    stato["coppie_fisse"].pop(thread_key, None)
+                    salva_stato(stato)
+
             generazione_completata = True
 
         except Exception as exc:
@@ -752,6 +790,111 @@ async def campi_random(
     testo_campi = genera_testo_campi(numero_coppie)
     await interaction.response.send_message(
         f"Ecco i campi per le coppie:\n{testo_campi}"
+    )
+
+
+@bot.tree.command(name="lock", description="Fissa una coppia già decisa per questo thread prima di generare i match")
+@app_commands.describe(
+    giocatore1="Primo giocatore della coppia fissa",
+    giocatore2="Secondo giocatore della coppia fissa",
+)
+@app_commands.default_permissions(administrator=True)
+async def fissa_coppia(
+    interaction: discord.Interaction,
+    giocatore1: discord.Member,
+    giocatore2: discord.Member,
+):
+    if not isinstance(interaction.channel, discord.Thread) or interaction.channel.parent_id != CANALE_CERCAPARTITE_ID:
+        await interaction.response.send_message(
+            "⛔ Usa questo comando dentro il thread del sondaggio!", ephemeral=True
+        )
+        return
+
+    if giocatore1.id == giocatore2.id:
+        await interaction.response.send_message(
+            "⛔ Non puoi fissare un giocatore contro se stesso!", ephemeral=True
+        )
+        return
+
+    thread_key = str(interaction.channel.id)
+    id1, id2 = str(giocatore1.id), str(giocatore2.id)
+
+    async with stato_lock:
+        stato = carica_stato()
+        coppie_thread: list[list[str]] = stato["coppie_fisse"].setdefault(thread_key, [])
+
+        giocatori_gia_fissati = {uid for coppia in coppie_thread for uid in coppia}
+        if id1 in giocatori_gia_fissati or id2 in giocatori_gia_fissati:
+            await interaction.response.send_message(
+                "⛔ Uno o entrambi i giocatori sono già in una coppia fissa di questo thread!",
+                ephemeral=True,
+            )
+            return
+
+        coppie_thread.append([id1, id2])
+        salva_stato(stato)
+        elenco = "\n".join(
+            f"📌 {formatta_menzione(p1)} **VS** {formatta_menzione(p2)}"
+            for p1, p2 in coppie_thread
+        )
+
+    await interaction.response.send_message(
+        f"✅ **Coppia fissata per questo turno!**\n{elenco}"
+    )
+
+
+@bot.tree.command(name="unlock", description="Rimuove una coppia fissa (o tutte) in questo thread")
+@app_commands.describe(
+    giocatore="Opzionale: seleziona un giocatore per rimuovere la sua coppia fissa (vuoto = rimuove tutte)"
+)
+@app_commands.default_permissions(administrator=True)
+async def sfissa_coppia(
+    interaction: discord.Interaction,
+    giocatore: discord.Member | None = None,
+):
+    if not isinstance(interaction.channel, discord.Thread):
+        await interaction.response.send_message(
+            "⛔ Usa questo comando dentro il thread del sondaggio!", ephemeral=True
+        )
+        return
+
+    thread_key = str(interaction.channel.id)
+
+    async with stato_lock:
+        stato = carica_stato()
+        coppie_thread: list[list[str]] = stato["coppie_fisse"].get(thread_key, [])
+
+        if not coppie_thread:
+            await interaction.response.send_message(
+                "ℹ️ Non ci sono coppie fisse registrate in questo thread.", ephemeral=True
+            )
+            return
+
+        if giocatore is None:
+            stato["coppie_fisse"].pop(thread_key, None)
+            salva_stato(stato)
+            await interaction.response.send_message(
+                "🗑️ Tutte le coppie fisse di questo thread sono state rimosse."
+            )
+            return
+
+        uid = str(giocatore.id)
+        nuove_coppie = [c for c in coppie_thread if uid not in c]
+        if len(nuove_coppie) == len(coppie_thread):
+            await interaction.response.send_message(
+                f"⚠️ {giocatore.mention} non è in nessuna coppia fissa di questo thread.",
+                ephemeral=True,
+            )
+            return
+
+        if nuove_coppie:
+            stato["coppie_fisse"][thread_key] = nuove_coppie
+        else:
+            stato["coppie_fisse"].pop(thread_key, None)
+        salva_stato(stato)
+
+    await interaction.response.send_message(
+        f"✅ Rimossa la coppia fissa che includeva {giocatore.mention}."
     )
 
 
