@@ -921,5 +921,38 @@ async def sfissa_coppia(
     )
 
 
+@bot.tree.command(name="help", description="Mostra la lista di tutti i comandi disponibili del bot")
+async def help_command(interaction: discord.Interaction):
+    embed = discord.Embed(
+        title="📋 Comandi disponibili",
+        description="Ecco l'elenco dei comandi del bot (`<obbligatorio>`, `[opzionale]`):",
+        color=discord.Color.blue(),
+    )
+
+    comandi = sorted(
+        (c for c in bot.tree.get_commands() if isinstance(c, app_commands.Command)),
+        key=lambda c: c.name,
+    )
+
+    for cmd in comandi:
+        parametri = " ".join(
+            f"<{p.display_name}>" if p.required else f"[{p.display_name}]"
+            for p in cmd.parameters
+        )
+        firma = f"/{cmd.name} {parametri}".strip()
+        solo_admin = (
+            " *(Solo Admin)*"
+            if cmd.default_permissions and cmd.default_permissions.administrator
+            else ""
+        )
+        embed.add_field(
+            name=f"`{firma}`{solo_admin}",
+            value=cmd.description or "Nessuna descrizione.",
+            inline=False,
+        )
+
+    await interaction.response.send_message(embed=embed)
+
+
 if __name__ == "__main__":
     bot.run(TOKEN)
