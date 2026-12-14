@@ -52,7 +52,7 @@ URL_WARCOM = "https://www.warhammer-community.com/en-gb/setting/kill-team/"
 FILE_MEMORIA = "storico_match.json"
 FILE_STATO = "stato_killteam.json"
 
-CAMPI = ["Volkus", "Mondo Tomba"]
+CAMPI = ["Volkus", "Mondo Tomba", "Armageddon"]
 BYE_KEY = "__BYE__"
 MAX_NEWS_CHECK = 10
 
