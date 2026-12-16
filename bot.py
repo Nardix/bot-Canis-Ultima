@@ -52,7 +52,8 @@ URL_WARCOM = "https://www.warhammer-community.com/en-gb/setting/kill-team/"
 FILE_MEMORIA = "storico_match.json"
 FILE_STATO = "stato_killteam.json"
 
-CAMPI = ["Volkus", "Mondo Tomba", "Armageddon"]
+CAMPI = ["Volkus", "Mondo Tomba", "Armageddon","Distesa Formicaio"]
+CAMPO_SINGOLO = "Distesa Formicaio"
 BYE_KEY = "__BYE__"
 MAX_NEWS_CHECK = 10
 
@@ -194,14 +195,51 @@ def rimuovi_ultima_occorrenza(lista: list[str], valore: str) -> bool:
 
 
 def genera_testo_campi(numero_coppie: int) -> str:
-    """Genera l'elenco dei campi e dei layout casuali per il numero di coppie richiesto."""
-    righe = []
-    for i in range(1, numero_coppie + 1):
-        campo_scelto = random.choice(CAMPI)
-        numero_mappa = random.randint(1, 6)
-        righe.append(
-            f"⚔️ **Campo per la coppia {i}: {campo_scelto}** (Numero: **{numero_mappa}**)"
-        )
+    """
+    Genera l'elenco dei campi e dei layout casuali rispettando:
+    - ogni campo in CAMPI compare almeno una volta (se numero_coppie >= len(CAMPI));
+    - CAMPO_SINGOLO compare una sola volta;
+    - nessuna coppia (campo, numero) viene ripetuta finché ci sono combinazioni uniche disponibili;
+    - esaurite le combinazioni uniche, le rimanenti vengono generate casualmente (escludendo CAMPO_SINGOLO).
+    """
+    if numero_coppie <= 0:
+        return ""
+
+    campi_unici = list(dict.fromkeys(CAMPI))
+    random.shuffle(campi_unici)
+
+    scelti: list[tuple[str, int]] = []
+    pool_rimanente: list[tuple[str, int]] = []
+
+    # 1. Garantisce almeno un'occorrenza per ogni campo in CAMPI
+    for campo in campi_unici[:numero_coppie]:
+        numero = random.randint(1, 6)
+        scelti.append((campo, numero))
+
+        if campo != CAMPO_SINGOLO:
+            for n in range(1, 7):
+                if n != numero:
+                    pool_rimanente.append((campo, n))
+
+    # 2. Esaurisce prima tutte le combinazioni uniche, poi riempie con coppie casuali
+    rimanenti = numero_coppie - len(scelti)
+    if rimanenti > 0:
+        if rimanenti <= len(pool_rimanente):
+            scelti.extend(random.sample(pool_rimanente, rimanenti))
+        else:
+            scelti.extend(pool_rimanente)
+            extra = rimanenti - len(pool_rimanente)
+            campi_ripetibili = [c for c in campi_unici if c != CAMPO_SINGOLO] or campi_unici
+            for _ in range(extra):
+                scelti.append((random.choice(campi_ripetibili), random.randint(1, 6)))
+
+    # Mescola l'ordine finale per distribuire i campi in modo casuale tra le coppie
+    random.shuffle(scelti)
+
+    righe = [
+        f"⚔️ **Campo per la coppia {i}: {campo}** (Numero: **{numero}**)"
+        for i, (campo, numero) in enumerate(scelti, start=1)
+    ]
     return "\n".join(righe)
 
 
